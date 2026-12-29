@@ -156,6 +156,11 @@ class AbsTarget implements TargetInterface
     protected $existingObjectsInfo;
 
     /**
+     * @var array<\Closure(int $iteration): void>
+     */
+    protected array $callbacks = [];
+
+    /**
      * @Flow\Inject
      * @var ObjectManagerInterface
      */
@@ -295,6 +300,23 @@ class AbsTarget implements TargetInterface
     }
 
     /**
+     * Registers a callback which is invoked after each resource published by publishCollection()
+     *
+     * @param \Closure(int $iteration): void $callback
+     */
+    public function onPublish(\Closure $callback): void
+    {
+        $this->callbacks[] = $callback;
+    }
+
+    protected function invokeOnPublishCallbacks(int $iteration): void
+    {
+        foreach ($this->callbacks as $callback) {
+            $callback($iteration);
+        }
+    }
+
+    /**
      * Publishes the whole collection to this target
      *
      * @param CollectionInterface $collection The collection to publish
@@ -323,10 +345,13 @@ class AbsTarget implements TargetInterface
         if ($storage instanceof AbsStorage) {
             $this->publishCollectionFromDifferentAzureBlobStorage($collection, $storage, $this->existingObjectsInfo, $obsoleteObjects);
         } else {
+            $iteration = 0;
             foreach ($collection->getObjects() as $object) {
                 /** @var StorageObject $object */
                 $this->publishFile($object->getStream(), $this->getRelativePublicationPathAndFilename($object), $object);
                 unset($obsoleteObjects[$this->getRelativePublicationPathAndFilename($object)]);
+                $this->invokeOnPublishCallbacks($iteration);
+                $iteration++;
             }
         }
 
@@ -384,6 +409,7 @@ class AbsTarget implements TargetInterface
                 $this->logger->debug(sprintf('Successfully copied resource as object "%s" (SHA1: %s) from container "%s" to container "%s"', $targetObjectName, $object->getSha1() ?: 'unknown', $storageContainer, $this->containerName), LogEnvironment::fromMethodName(__METHOD__));
             }
             unset($targetObjectName);
+            $this->invokeOnPublishCallbacks($iteration);
             $iteration++;
         }
 
